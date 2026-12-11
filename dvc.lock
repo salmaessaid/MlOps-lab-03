@@ -1,0 +1,87 @@
+schema: '2.0'
+stages:
+  generate:
+    cmd: python src/generate_data.py
+    deps:
+    - path: src/generate_data.py
+      hash: md5
+      md5: a051ff5fdac7a82fe5ec0ca36c73dad1
+      size: 5346
+    outs:
+    - path: data/raw.csv
+      hash: md5
+      md5: 7e72dd6dd1b8e9f60c239ca5079b4267
+      size: 27933
+  prepare:
+    cmd: python src/prepare_data.py
+    deps:
+    - path: data/raw.csv
+      hash: md5
+      md5: 7e72dd6dd1b8e9f60c239ca5079b4267
+      size: 27933
+    - path: src/prepare_data.py
+      hash: md5
+      md5: b3d2c935e65f77f519c7c43fe7ff4140
+      size: 6038
+    outs:
+    - path: data/processed.csv
+      hash: md5
+      md5: 7e72dd6dd1b8e9f60c239ca5079b4267
+      size: 27933
+  train:
+    cmd: python src/train.py --version v1
+    deps:
+    - path: data/processed.csv
+      hash: md5
+      md5: 7e72dd6dd1b8e9f60c239ca5079b4267
+      size: 27933
+    - path: src/pipeline_utils.py
+      hash: md5
+      md5: 3d7014ff3ae79d4a0092f1772b252ed9
+      size: 1108
+    - path: src/train.py
+      hash: md5
+      md5: b29fdd01d976d7b5db0ac1a683b747c7
+      size: 4671
+    outs:
+    - path: data/splits
+      hash: md5
+      md5: cf87024759c5bece0a3f3b7f4ff79c09.dir
+      size: 28079
+      nfiles: 3
+    - path: models/candidate.joblib
+      hash: md5
+      md5: 64fd773c0404382dd08098471333eacb
+      size: 3601
+    - path: registry/candidate.json
+      hash: md5
+      md5: 18dfda0321d91b15bc8b59fb50856fc2
+      size: 1264
+  evaluate:
+    cmd: python src/evaluate.py
+    deps:
+    - path: data/splits/test.csv
+      hash: md5
+      md5: d35cb01b43f671f1b809b89edaee03cd
+      size: 7038
+    - path: models/candidate.joblib
+      hash: md5
+      md5: 64fd773c0404382dd08098471333eacb
+      size: 3601
+    - path: registry/candidate.json
+      hash: md5
+      md5: 18dfda0321d91b15bc8b59fb50856fc2
+      size: 1264
+    - path: src/evaluate.py
+      hash: md5
+      md5: fe430a12686157ad859d60443494d510
+      size: 2578
+    - path: src/pipeline_utils.py
+      hash: md5
+      md5: 3d7014ff3ae79d4a0092f1772b252ed9
+      size: 1108
+    outs:
+    - path: reports/metrics.json
+      hash: md5
+      md5: 0ec930d7de636ed9581e51936e51037a
+      size: 653

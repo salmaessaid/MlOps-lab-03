@@ -1,0 +1,38 @@
+stages:
+  generate:
+    cmd: python src/generate_data.py
+    deps:
+      - src/generate_data.py
+    outs:
+      - data/raw.csv
+
+  prepare:
+    cmd: python src/prepare_data.py
+    deps:
+      - src/prepare_data.py
+      - data/raw.csv
+    outs:
+      - data/processed.csv
+
+  train:
+    cmd: python src/train.py --version v1
+    deps:
+      - src/train.py
+      - src/pipeline_utils.py
+      - data/processed.csv
+    outs:
+      - data/splits
+      - models/candidate.joblib
+      - registry/candidate.json
+
+  evaluate:
+    cmd: python src/evaluate.py
+    deps:
+      - src/evaluate.py
+      - src/pipeline_utils.py
+      - data/splits/test.csv
+      - models/candidate.joblib
+      - registry/candidate.json
+    metrics:
+      - reports/metrics.json:
+          cache: false
