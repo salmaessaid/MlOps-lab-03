@@ -6,3 +6,6 @@ __pycache__/
 logs/
 models/
 data/
+
+/registry/
+/reports/
