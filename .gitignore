@@ -9,3 +9,6 @@ data/
 
 /registry/
 /reports/
+
+/k8s/secret.yaml
+/churn-api_v1.tar

@@ -1,6 +1,8 @@
 services:
   churn-api:
-    build: .
+    build:
+      context: .
+      target: lab5
     image: churn-api:latest
     container_name: churn-api-compose
     ports:

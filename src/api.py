@@ -179,7 +179,17 @@ def health() -> dict[str, Any]:
         load_model(model_name)
         return {"status": "ok", "current_model": model_name}
     except Exception as exc:  # pragma: no cover - simple endpoint de debug
-        return {"status": "error", "detail": str(exc)}
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+def get_threshold(model_name: str) -> float:
+    history_path = REGISTRY_DIR / "metadata.json"
+    history = json.loads(history_path.read_text(encoding="utf-8"))
+    entry = next(
+        item for item in history
+        if item["model_file"] == model_name and item["passed_gate"]
+    )
+    return float(entry["threshold"])
 
 
 @app.post("/predict")
@@ -216,13 +226,7 @@ def predict(req: PredictRequest) -> dict[str, Any]:
     """
     try:
         model_name = get_current_model_name()
-        history_path = REGISTRY_DIR / "metadata.json"
-        history = json.loads(history_path.read_text(encoding="utf-8"))
-        entry = next(
-            item for item in history
-            if item["model_file"] == model_name and item["passed_gate"]
-        )
-        threshold = float(entry["threshold"])
+        threshold = get_threshold(model_name)
         model = load_model(model_name)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -266,3 +270,29 @@ def predict(req: PredictRequest) -> dict[str, Any]:
 
     log_prediction(out)
     return out
+
+
+@app.get("/startup")
+def startup() -> dict[str, Any]:
+    """Signal a missing registry or an empty model pointer during startup."""
+    if not REGISTRY_DIR.is_dir():
+        raise HTTPException(status_code=503, detail="Registry inaccessible.")
+    try:
+        name = get_current_model_name()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"status": "ok", "current_model": name}
+
+
+@app.get("/ready")
+def ready() -> dict[str, Any]:
+    """Serve traffic only if the model and its decision threshold are usable."""
+    try:
+        name = get_current_model_name()
+        if not (MODELS_DIR / name).is_file():
+            raise FileNotFoundError(name)
+        load_model(name)
+        get_threshold(name)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"status": "ready", "current_model": name}
