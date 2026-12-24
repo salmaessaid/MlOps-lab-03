@@ -29,7 +29,7 @@ stages:
       md5: 7e72dd6dd1b8e9f60c239ca5079b4267
       size: 27933
   train:
-    cmd: python src/train.py --version v1
+    cmd: python src/train.py --version v1 --local
     deps:
     - path: data/processed.csv
       hash: md5
@@ -41,8 +41,8 @@ stages:
       size: 1108
     - path: src/train.py
       hash: md5
-      md5: b29fdd01d976d7b5db0ac1a683b747c7
-      size: 4671
+      md5: cee60f81167df38e23b80f9a0b228393
+      size: 7636
     outs:
     - path: data/splits
       hash: md5

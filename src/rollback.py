@@ -1,4 +1,4 @@
-"""Restore an accepted model and its metadata in the local lab registry."""
+"""Switch the MLflow production alias or restore a local model when MLflow is disabled."""
 
 
 from __future__ import annotations
@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import shutil
 from pathlib import Path
 
@@ -31,6 +32,14 @@ def write_json(path: Path, value) -> None:
 
 
 def main(target: str | None = None) -> None:
+    if os.getenv("MLFLOW_TRACKING_URI"):
+        if __package__:
+            from .mlflow_registry import rollback
+        else:
+            from mlflow_registry import rollback
+        rollback(target)
+        return
+
     if not METADATA_PATH.exists():
         raise FileNotFoundError("metadata.json absent : exécutez register.py.")
     items = json.loads(METADATA_PATH.read_text(encoding="utf-8-sig"))
@@ -119,9 +128,14 @@ def main(target: str | None = None) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version", nargs="?", help="Numéro de version MLflow à activer.")
     parser.add_argument("--target", help="Nom exact du fichier modèle accepté à activer.")
     args = parser.parse_args()
     try:
-        main(target=args.target)
+        if args.version and not os.getenv("MLFLOW_TRACKING_URI"):
+            parser.error("Définissez MLFLOW_TRACKING_URI pour activer une version MLflow.")
+        if args.target and os.getenv("MLFLOW_TRACKING_URI"):
+            parser.error("En mode MLflow, indiquez le numéro de version sans --target.")
+        main(target=args.version or args.target)
     except (ValueError, FileNotFoundError) as exc:
         parser.exit(status=1, message=f"[ERREUR] {exc}\n")

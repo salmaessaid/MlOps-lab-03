@@ -5,6 +5,7 @@ from __future__ import annotations
 
 
 import argparse
+import os
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -42,7 +43,61 @@ def find_best_threshold(y_true, y_proba) -> tuple[float, float]:
     return float(thresholds[best]), scores[best]
 
 
-def main(version: str = "v1", seed: int = 42) -> None:
+def log_training(pipe, test, train, threshold, validation_f1, version, seed, gate_f1, data_path):
+    """Keep Lab 7 exports separate from the local DVC candidate."""
+    from sklearn.metrics import accuracy_score, precision_score, recall_score
+
+    if __package__:
+        from .mlflow_registry import MODEL_NAME, mlflow
+    else:
+        from mlflow_registry import MODEL_NAME, mlflow
+
+    y = test[TARGET]
+    proba = pipe.predict_proba(test[FEATURES])[:, 1]
+    pred = proba >= threshold
+    baseline = np.full(len(y), train[TARGET].mode().iloc[0])
+    metrics = {
+        "accuracy": accuracy_score(y, pred),
+        "precision": precision_score(y, pred, zero_division=0),
+        "recall": recall_score(y, pred, zero_division=0),
+        "f1": f1_score(y, pred),
+        "f1_threshold_05": f1_score(y, proba >= 0.5),
+        "baseline_f1": f1_score(y, baseline),
+        "validation_f1": validation_f1,
+        "threshold": threshold,
+        "test_rows": len(y),
+    }
+    mlflow.set_experiment("mlops-lab-01")
+    with mlflow.start_run(run_name=f"train-{version}") as run:
+        model_path = ROOT / "mlflow" / "exports" / f"{run.info.run_id}.joblib"
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(pipe, model_path)
+        mlflow.log_params({
+            "version": version, "seed": seed, "gate_f1": gate_f1,
+            "threshold": threshold, "sklearn_version": sklearn.__version__,
+        })
+        mlflow.log_metrics(metrics)
+        mlflow.set_tags({
+            "data_file": data_path.name, "data_sha256": sha256(data_path),
+            "model_file": model_path.name, "model_sha256": sha256(model_path),
+            "passed_gate": metrics["f1"] >= gate_f1 and metrics["f1"] > metrics["baseline_f1"],
+        })
+        mlflow.log_artifact(str(model_path), artifact_path="exported_models")
+        mlflow.sklearn.log_model(
+            sk_model=pipe, artifact_path="model", registered_model_name=MODEL_NAME,
+            signature=mlflow.models.infer_signature(test[FEATURES], pipe.predict(test[FEATURES])),
+            pip_requirements=[
+                f"scikit-learn=={sklearn.__version__}", f"numpy=={np.__version__}",
+                f"pandas=={pd.__version__}", f"joblib=={joblib.__version__}",
+                f"mlflow=={mlflow.__version__}",
+            ],
+        )
+        print(f"Run {run.info.run_id}, F1={metrics['f1']:.4f}, seuil={threshold:.2f}")
+
+
+def main(
+    version: str = "v1", seed: int = 42, gate_f1: float = 0.70, *, local: bool = False,
+) -> None:
     data_path = ROOT / "data" / "processed.csv"
     if not data_path.exists():
         raise FileNotFoundError("Exécutez d'abord prepare_data.py.")
@@ -81,6 +136,12 @@ def main(version: str = "v1", seed: int = 42) -> None:
         validation[TARGET], validation_proba,
     )
 
+
+    if not local and os.getenv("MLFLOW_TRACKING_URI"):
+        log_training(
+            pipe, test, train, threshold, validation_f1, version, seed, gate_f1, data_path,
+        )
+        return
 
     SPLITS_DIR.mkdir(parents=True, exist_ok=True)
     for name, split in [("train", train), ("validation", validation), ("test", test)]:
@@ -132,5 +193,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default="v1")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--gate-f1", type=float, default=0.70)
+    parser.add_argument("--local", action="store_true", help="Force local DVC outputs.")
     args = parser.parse_args()
-    main(version=args.version, seed=args.seed)
+    if not 0 <= args.gate_f1 <= 1:
+        parser.error("--gate-f1 doit être compris entre 0 et 1")
+    main(version=args.version, seed=args.seed, gate_f1=args.gate_f1, local=args.local)

@@ -6,7 +6,7 @@ API FastAPI de prédiction de churn pour le lab MLOps.
 
 
 Ce service :
-- charge dynamiquement le modèle courant indiqué dans `registry/current_model.txt` ;
+- résout la version de production dans MLflow ou utilise le registre local ;
 - expose un endpoint `/health` pour vérifier l'état de l'API et du modèle ;
 - expose un endpoint `/predict` pour faire une prédiction de churn à partir
   de features simples (tenure, plaintes, durée de session, type d’abonnement,
@@ -22,6 +22,7 @@ d’inférence léger.
 
 
 import json
+import os
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -43,7 +44,8 @@ ROOT: Path = Path(__file__).resolve().parents[1]
 MODELS_DIR: Path = ROOT / "models"
 REGISTRY_DIR: Path = ROOT / "registry"
 CURRENT_MODEL_PATH: Path = REGISTRY_DIR / "current_model.txt"
-LOG_PATH: Path = ROOT / "logs" / "predictions.log"
+USE_MLFLOW = bool(os.getenv("MLFLOW_TRACKING_URI"))
+LOG_PATH = ROOT / "logs" / ("mlflow_predictions.log" if USE_MLFLOW else "predictions.log")
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +94,7 @@ class PredictRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def get_current_model_name() -> str:
+def local_model_name() -> str:
     """
     Lit le nom du modèle courant dans le fichier de registry.
 
@@ -158,28 +160,32 @@ def log_prediction(payload: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def load_model_if_needed() -> tuple[str, Any, float]:
+    """Resolve the alias every time, then load by immutable version."""
+    if USE_MLFLOW:
+        from .mlflow_registry import ALIAS, MODEL_NAME, active_version, load_version
+
+        version = active_version()
+        model, threshold = load_version(version)
+        return f"{MODEL_NAME}@{ALIAS} (v{version})", model, threshold
+
+    name = local_model_name()
+    if not (MODELS_DIR / name).is_file():
+        raise FileNotFoundError(name)
+    return name, load_model(name), get_threshold(name)
+
+
+def checked_model() -> tuple[str, Any, float]:
+    try:
+        return load_model_if_needed()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Modèle actif indisponible.") from exc
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
-    """
-    Endpoint de santé de l'API.
-
-
-    Vérifie simplement qu'un modèle courant est bien configuré.
-
-
-    Retour
-    ------
-    dict
-        - status : "ok" ou "error"
-        - current_model : nom du modèle courant (si OK)
-        - detail : message d'erreur (si error)
-    """
-    try:
-        model_name = get_current_model_name()
-        load_model(model_name)
-        return {"status": "ok", "current_model": model_name}
-    except Exception as exc:  # pragma: no cover - simple endpoint de debug
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    name, _, _ = checked_model()
+    return {"status": "ok", "current_model": name}
 
 
 def get_threshold(model_name: str) -> float:
@@ -221,16 +227,10 @@ def predict(req: PredictRequest) -> dict[str, Any]:
     Exceptions
     ----------
     HTTPException
-        - 500 si le modèle ne peut pas être chargé,
+        - 503 si le modèle ne peut pas être chargé,
         - 400 si une erreur survient lors de la prédiction.
     """
-    try:
-        model_name = get_current_model_name()
-        threshold = get_threshold(model_name)
-        model = load_model(model_name)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
+    model_name, model, threshold = checked_model()
 
     # Normalisation minimale côté API (cohérente avec le prétraitement)
     features = {
@@ -274,11 +274,10 @@ def predict(req: PredictRequest) -> dict[str, Any]:
 
 @app.get("/startup")
 def startup() -> dict[str, Any]:
-    """Signal a missing registry or an empty model pointer during startup."""
-    if not REGISTRY_DIR.is_dir():
-        raise HTTPException(status_code=503, detail="Registry inaccessible.")
+    if USE_MLFLOW:
+        return health()
     try:
-        name = get_current_model_name()
+        name = local_model_name()
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"status": "ok", "current_model": name}
@@ -286,13 +285,5 @@ def startup() -> dict[str, Any]:
 
 @app.get("/ready")
 def ready() -> dict[str, Any]:
-    """Serve traffic only if the model and its decision threshold are usable."""
-    try:
-        name = get_current_model_name()
-        if not (MODELS_DIR / name).is_file():
-            raise FileNotFoundError(name)
-        load_model(name)
-        get_threshold(name)
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    name, _, _ = checked_model()
     return {"status": "ready", "current_model": name}

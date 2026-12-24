@@ -15,7 +15,7 @@ stages:
       - data/processed.csv
 
   train:
-    cmd: python src/train.py --version v1
+    cmd: python src/train.py --version v1 --local
     deps:
       - src/train.py
       - src/pipeline_utils.py

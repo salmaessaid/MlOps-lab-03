@@ -12,3 +12,11 @@ data/
 
 /k8s/secret.yaml
 /churn-api_v1.tar
+
+/.venv-lab7/
+/mlflow/
+/mlruns/
+/mlartifacts/
+*.db
+*.db-*
+*.sqlite*
