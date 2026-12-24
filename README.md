@@ -1,6 +1,6 @@
-# MLOps Lab 03 — Reproducible training and CI
+# MLOps Churn — Labs 3 à 6
 
-**MLOps Pipeline Labs · 3 of 3** · [Lab 01 — Local model lifecycle](https://github.com/salmaessaid/MlOps-lab-01) · [Lab 02 — Promotion and versioning](https://github.com/salmaessaid/MlOps-lab-02) · [Guide en français](#guide-en-français)
+**[Lab 5 — Docker](#lab-5--docker-et-docker-compose) · [Lab 6 — Kubernetes](#lab-6--kubernetes-avec-minikube)** · [Lab 01 — Local model lifecycle](https://github.com/salmaessaid/MlOps-lab-01) · [Lab 02 — Promotion and versioning](https://github.com/salmaessaid/MlOps-lab-02) · [Guide en français](#guide-en-français)
 
 This lab packages a synthetic churn prediction pipeline with DVC and GitHub Actions. A scikit-learn classifier is evaluated against a separate test set. Model promotion is controlled by a minimum F1 score and comparison with a baseline. The project includes local serving through FastAPI, monitoring based on prediction logs and a rollback workflow for accepted model versions.
 
@@ -16,14 +16,49 @@ flowchart LR
     H --> I[Prediction logs and drift checks]
 ```
 
-## Run on Windows
+## Lab 5 — Docker et Docker Compose
 
-Run from the repository root with Python 3.11 and PowerShell.
+La cible `lab5` du [Dockerfile](Dockerfile) sert le modèle actif avec scikit-learn 1.9.1. Sur un clone neuf, suivre [l’installation et le pipeline PowerShell](#installer-lenvironnement) avec [requirements-lab5.txt](requirements-lab5.txt) pour générer les données, le modèle et le registre. Ces fichiers restent locaux.
 
 ```powershell
-py -3.11 -m venv .venv
+docker compose up -d --build
+Invoke-RestMethod http://localhost:8000/health
+docker compose logs churn-api
+docker compose down
+```
+
+Le [service Compose](docker-compose.yml) expose FastAPI sur le port 8000 et conserve les prédictions dans `logs/`. Tester `POST /predict` avant l’arrêt via [Swagger](http://localhost:8000/docs).
+
+## Lab 6 — Kubernetes avec Minikube
+
+Les [manifestes Kubernetes](k8s/) déploient deux réplicas, un Service NodePort, une ConfigMap et une NetworkPolicy. Le Job entraîne et valide le modèle sur un PVC de 5 Gi partagé avec l’API. Les sondes vérifient `/startup`, `/ready` et `/health`.
+
+La cible Docker par défaut utilise Python 3.12 et [scikit-learn 1.7.2](requirements.txt). Elle nécessite `data/processed.csv` généré par le pipeline ci-dessous. Depuis la racine du dépôt, avec un profil Minikube actif prenant en charge les NetworkPolicies, exécuter ces commandes sur un namespace neuf.
+
+```powershell
+docker build -t churn-api:v1 .
+minikube image load churn-api:v1
+kubectl create namespace churn-mlops
+kubectl config set-context --current --namespace=churn-mlops
+(Get-Content -Raw k8s/secret.yaml.example).Replace('__TOKEN__', [guid]::NewGuid().ToString('N')) | kubectl apply -f -
+kubectl apply -f k8s/pvc.yaml -f k8s/configmap.yaml -f k8s/job-train.yaml
+kubectl wait --for=condition=complete job/churn-train --timeout=180s
+kubectl apply -f k8s/deployment.yaml -f k8s/service.yaml -f k8s/networkpolicy.yaml
+kubectl rollout status deployment/churn-api
+kubectl port-forward svc/churn-api-service 30080:80
+```
+
+Le [modèle de Secret](k8s/secret.yaml.example) ne contient aucune valeur réelle. Après quelques prédictions via [Swagger](http://127.0.0.1:30080/docs), lancer `kubectl exec deployment/churn-api -- python src/monitor_drift.py` dans un second terminal.
+
+
+## Run on Windows
+
+Run from the repository root with Python 3.12 and PowerShell.
+
+```powershell
+py -3.12 -m venv .venv
 $python = '.\.venv\Scripts\python.exe'
-& $python -m pip install -r requirements.txt
+& $python -m pip install -r requirements-lab5.txt
 .\.venv\Scripts\Activate.ps1
 python -m compileall -q src
 dvc dag
@@ -42,17 +77,17 @@ Open [the API documentation](http://localhost:8000/docs) for the prediction sche
 
 The French guide below includes the original reproducibility results, GitFlow workflow, CI event matrix and rollback procedure.
 
-## Guide en fran?ais
+## Guide en français
 
 Projet local de prédiction du churn sur des données synthétiques. Le pipeline entraîne une régression logistique, ajuste son seuil sur la validation et effectue l'évaluation sur un jeu de test distinct.
 
 ### Installer l’environnement
 
-Depuis le dossier `MlOps-lab-03`, avec Python 3.11
+Depuis le dossier `MlOps-lab-03`, avec Python 3.12
 
 ```powershell
-py -3.11 -m venv venv_mlops
-.\venv_mlops\Scripts\python.exe -m pip install -r requirements.txt
+py -3.12 -m venv venv_mlops
+.\venv_mlops\Scripts\python.exe -m pip install -r requirements-lab5.txt
 ```
 
 ### Rejouer le pipeline dans PowerShell
@@ -105,12 +140,12 @@ Le retour automatique nécessite une version acceptée antérieure. Pour choisir
 
 Le workflow GitHub Actions valide les scripts de prédiction du churn, reproduit le pipeline DVC depuis des données synthétiques générées par le dépôt et livre les artefacts validés à l’environnement de démonstration `staging`.
 
-#### Exécuter avec Python 3.11 sous PowerShell
+#### Exécuter avec Python 3.12 sous PowerShell
 
 ```powershell
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-lab5.txt
 python -m compileall -q src
 dvc dag
 dvc repro
