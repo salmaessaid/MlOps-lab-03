@@ -1,6 +1,6 @@
-# MLOps Churn — Labs 3 à 6
+# MLOps Churn — Labs 3 à 7
 
-**[Lab 5 — Docker](#lab-5--docker-et-docker-compose) · [Lab 6 — Kubernetes](#lab-6--kubernetes-avec-minikube)** · [Lab 01 — Local model lifecycle](https://github.com/salmaessaid/MlOps-lab-01) · [Lab 02 — Promotion and versioning](https://github.com/salmaessaid/MlOps-lab-02) · [Guide en français](#guide-en-français)
+**[Lab 5 — Docker](#lab-5--docker-et-docker-compose) · [Lab 6 — Kubernetes](#lab-6--kubernetes-avec-minikube) · [Lab 7 — MLflow](#lab-7--mlflow-et-registre-de-modèles)** · [Lab 01 — Local model lifecycle](https://github.com/salmaessaid/MlOps-lab-01) · [Lab 02 — Promotion and versioning](https://github.com/salmaessaid/MlOps-lab-02) · [Guide en français](#guide-en-français)
 
 This lab packages a synthetic churn prediction pipeline with DVC and GitHub Actions. A scikit-learn classifier is evaluated against a separate test set. Model promotion is controlled by a minimum F1 score and comparison with a baseline. The project includes local serving through FastAPI, monitoring based on prediction logs and a rollback workflow for accepted model versions.
 
@@ -49,6 +49,55 @@ kubectl port-forward svc/churn-api-service 30080:80
 ```
 
 Le [modèle de Secret](k8s/secret.yaml.example) ne contient aucune valeur réelle. Après quelques prédictions via [Swagger](http://127.0.0.1:30080/docs), lancer `kubectl exec deployment/churn-api -- python src/monitor_drift.py` dans un second terminal.
+
+
+## Lab 7 — MLflow et registre de modèles
+
+L’expérience `mlops-lab-01` conserve les paramètres, les métriques de test, les empreintes des fichiers et les exports Joblib. L’entraînement crée une version de `churn_model`. La promotion déplace l’alias `production`. Pour chaque requête, FastAPI résout l’alias et réutilise le modèle et le seuil associés à cette version.
+
+### Démarrage sous PowerShell
+
+Depuis la racine du dépôt, utiliser Python 3.12 et les données synthétiques préparées par le pipeline. Si `data/processed.csv` est absent sur un clone neuf, exécuter `python src/generate_data.py` puis `python src/prepare_data.py` après installation des dépendances.
+
+```powershell
+py -3.12 -m venv .venv-lab7
+.\.venv-lab7\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements-lab7.txt
+python -m pip check
+New-Item -ItemType Directory -Force mlflow/artifacts
+$env:MLFLOW_TRACKING_URI = 'http://127.0.0.1:5000'
+python -m mlflow server --backend-store-uri sqlite:///mlflow/mlflow.db --default-artifact-root mlflow-artifacts:/ --artifacts-destination ./mlflow/artifacts --host 127.0.0.1 --port 5000
+```
+
+Le serveur [MLflow](http://127.0.0.1:5000) distribue les artefacts par HTTP. SQLAlchemy est limité à la branche 2.0 pour la compatibilité avec MLflow 2.20.1. SQLite, les artefacts et les logs restent locaux.
+
+### Promotion et retour arrière
+
+Dans une deuxième fenêtre, sur un registre neuf, créer les versions 1 et 2 puis servir la dernière version.
+
+```powershell
+.\.venv-lab7\Scripts\Activate.ps1
+$env:MLFLOW_TRACKING_URI = 'http://127.0.0.1:5000'
+python src/train.py --version v1 --seed 42
+python src/train.py --version v2 --seed 43
+python src/promote.py
+python -m uvicorn src.api:app --host 127.0.0.1 --port 8000
+```
+
+Dans une troisième fenêtre, vérifier [l’API](http://127.0.0.1:8000/docs) sans la redémarrer. Adapter les numéros si le registre contient déjà des versions. Le test charge le Joblib de confiance du serveur local et compare ses résultats à trois prédictions HTTP.
+
+```powershell
+.\.venv-lab7\Scripts\Activate.ps1
+$env:MLFLOW_TRACKING_URI = 'http://127.0.0.1:5000'
+python tests/verify_mlflow.py 2
+python src/rollback.py
+python tests/verify_mlflow.py 1
+python src/rollback.py 2
+python tests/verify_mlflow.py 2
+```
+
+Sans `MLFLOW_TRACKING_URI`, l’API et les scripts des anciens labs utilisent le registre local. DVC force ce mode avec `--local`. Docker Compose et Minikube ne dépendent pas du serveur Windows. Pour revenir au Lab 5, libérer le port 8000 et utiliser une session sans cette variable.
 
 
 ## Run on Windows
