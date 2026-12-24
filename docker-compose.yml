@@ -1,0 +1,11 @@
+services:
+  churn-api:
+    build: .
+    image: churn-api:latest
+    container_name: churn-api-compose
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      LOG_LEVEL: "info"
+    volumes:
+      - ./logs:/app/logs
